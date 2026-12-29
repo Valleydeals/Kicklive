@@ -1,7 +1,11 @@
 
 exports.handler = async function (event) {
   const API_KEY = process.env.BERA_API_KEY;
-  const matchId = event.queryStringParameters?.id;
+  const params = event.queryStringParameters || {};
+
+  const matchId = params.id;
+  const home = params.home || "";
+  const away = params.away || "";
 
   if (!API_KEY) {
     return {
@@ -22,17 +26,21 @@ exports.handler = async function (event) {
   }
 
   try {
-    const response = await fetch(
-      `https://api.beratech.loc.cc/api/sports/match/${encodeURIComponent(matchId)}/streams`,
-      {
-        method: "GET",
-        headers: {
-          "x-api-key": API_KEY,
-          "User-Agent": "KICKLIVE/1.0",
-          "Accept": "application/json"
-        }
-      }
+    const apiURL = new URL(
+      `https://api.beratech.loc.cc/api/sports/match/${encodeURIComponent(matchId)}/streams`
     );
+
+    if (home) apiURL.searchParams.set("home", home);
+    if (away) apiURL.searchParams.set("away", away);
+
+    const response = await fetch(apiURL.toString(), {
+      method: "GET",
+      headers: {
+        "x-api-key": API_KEY,
+        "User-Agent": "KICKLIVE/1.0",
+        "Accept": "application/json"
+      }
+    });
 
     const data = await response.json();
 
