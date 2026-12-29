@@ -44,4 +44,3 @@ exports.handler = async function () {
     };
   }
 };
-k
