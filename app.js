@@ -1,3 +1,4 @@
+
 const matchesContainer = document.getElementById("matches-container");
 const liveCount = document.getElementById("live-count");
 
@@ -7,6 +8,20 @@ const playerTitle = document.getElementById("player-title");
 const playerMessage = document.getElementById("player-message");
 
 let hls = null;
+let currentChannels = [];
+
+// Create channel selector dynamically
+const channelContainer = document.createElement("div");
+channelContainer.id = "channel-container";
+channelContainer.style.cssText =
+  "display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;";
+
+if (videoPlayer.parentElement) {
+  videoPlayer.parentElement.insertBefore(
+    channelContainer,
+    videoPlayer
+  );
+}
 
 // --------------------------
 // LOAD LIVE MATCHES
@@ -21,6 +36,10 @@ async function loadLiveMatches() {
     }
 
     const result = await response.json();
+
+    if (result.success === false) {
+      throw new Error(result.message || "API request failed");
+    }
 
     const matches = extractMatches(result);
 
@@ -41,7 +60,7 @@ async function loadLiveMatches() {
       .join("");
 
   } catch (error) {
-    console.error(error);
+    console.error("Live matches error:", error);
 
     matchesContainer.innerHTML = `
       <div class="error-state">
@@ -52,25 +71,11 @@ async function loadLiveMatches() {
   }
 }
 
-// Flexible API response parser
 function extractMatches(data) {
   if (Array.isArray(data)) return data;
-
-  if (Array.isArray(data.items)) return data.items;
-
   if (Array.isArray(data.matches)) return data.matches;
-
-  if (Array.isArray(data.data)) return data.data;
-
-  if (Array.isArray(data.results)) return data.results;
-
-  if (data.data && Array.isArray(data.data.items)) {
-    return data.data.items;
-  }
-
-  if (data.data && Array.isArray(data.data.matches)) {
-    return data.data.matches;
-  }
+  if (Array.isArray(data.data?.matches)) return data.data.matches;
+  if (Array.isArray(data.items)) return data.items;
 
   return [];
 }
@@ -80,49 +85,27 @@ function extractMatches(data) {
 // --------------------------
 
 function createMatchCard(match) {
+  const id = match.id;
 
-  const id =
-    match.id ??
-    match.matchId ??
-    match.fixtureId ??
-    match.fixture?.id;
+  const home = match.home?.name || "Home Team";
+  const away = match.away?.name || "Away Team";
 
-  const home =
-    match.homeTeam?.name ??
-    match.home?.name ??
-    match.homeTeam ??
-    match.home ??
-    match.team1?.name ??
-    match.team1 ??
-    "Home Team";
-
-  const away =
-    match.awayTeam?.name ??
-    match.away?.name ??
-    match.awayTeam ??
-    match.away ??
-    match.team2?.name ??
-    match.team2 ??
-    "Away Team";
-
-  const homeLogo =
-    match.homeTeam?.logo ??
-    match.home?.logo ??
-    match.team1?.logo ??
-    "";
-
-  const awayLogo =
-    match.awayTeam?.logo ??
-    match.away?.logo ??
-    match.team2?.logo ??
-    "";
+  const homeLogo = match.home?.logo || "";
+  const awayLogo = match.away?.logo || "";
 
   const league =
-    match.league?.name ??
-    match.competition?.name ??
-    match.leagueName ??
-    match.competition ??
-    "Live Sports";
+    typeof match.league === "string"
+      ? match.league
+      : match.league?.name || "Live Football";
+
+  const homeScore = match.home?.score ?? 0;
+  const awayScore = match.away?.score ?? 0;
+
+  const minute =
+    match.state?.detail ||
+    match.state?.shortDetail ||
+    match.state?.clock ||
+    "LIVE";
 
   return `
     <div class="match-card">
@@ -149,7 +132,11 @@ function createMatchCard(match) {
           </div>
         </div>
 
-        <div class="vs">VS</div>
+        <div class="match-score">
+          <strong>${escapeHTML(homeScore)}</strong>
+          :
+          <strong>${escapeHTML(awayScore)}</strong>
+        </div>
 
         <div class="team">
           ${
@@ -166,9 +153,13 @@ function createMatchCard(match) {
       </div>
 
       <div class="match-bottom">
+        <span>${escapeHTML(minute)}</span>
+
         <button
           class="watch-match"
-          onclick="watchMatch('${escapeHTML(String(id))}', '${escapeHTML(home)} vs ${escapeHTML(away)}')"
+          data-match-id="${escapeHTML(id)}"
+          data-home="${escapeHTML(home)}"
+          data-away="${escapeHTML(away)}"
         >
           ▶ WATCH LIVE
         </button>
@@ -179,56 +170,135 @@ function createMatchCard(match) {
 }
 
 // --------------------------
-// WATCH MATCH
+// MATCH BUTTON EVENTS
+// --------------------------
+
+matchesContainer.addEventListener("click", function(event) {
+  const button = event.target.closest(".watch-match");
+
+  if (!button) return;
+
+  const id = button.dataset.matchId;
+  const title =
+    `${button.dataset.home} vs ${button.dataset.away}`;
+
+  watchMatch(id, title);
+});
+
+// --------------------------
+// LOAD MATCH STREAMS
 // --------------------------
 
 async function watchMatch(id, title) {
-
   playerModal.classList.add("active");
 
   playerTitle.textContent = title;
 
   playerMessage.style.display = "flex";
-  playerMessage.textContent = "Loading live stream...";
+  playerMessage.textContent = "Loading available channels...";
+
+  channelContainer.innerHTML = "";
+  currentChannels = [];
 
   stopPlayer();
 
   try {
-
     const response = await fetch(
       `/.netlify/functions/stream?id=${encodeURIComponent(id)}`
     );
 
     const result = await response.json();
 
-    if (!response.ok) {
-      throw new Error(result.error || "Stream unavailable");
+    if (!response.ok || !result.success) {
+      throw new Error(
+        result.message || result.error || "Unable to load streams"
+      );
     }
 
-    const streamURL =
-      result.url ||
-      result.streamUrl ||
-      result.stream ||
-      result.data?.url ||
-      result.data?.streamUrl;
+    if (!result.available || !Array.isArray(result.channels)) {
+      throw new Error("No streams available for this match");
+    }
 
-    if (!streamURL) {
-      throw new Error("No stream available for this match");
+    currentChannels = result.channels.filter(
+      channel => channel.stream
+    );
+
+    if (!currentChannels.length) {
+      throw new Error("No playable channels available");
     }
 
     playerMessage.style.display = "none";
 
-    playStream(streamURL);
+    renderChannels();
+
+    // Automatically play the first available channel
+    selectChannel(0);
 
   } catch (error) {
-
-    console.error(error);
+    console.error("Stream error:", error);
 
     playerMessage.style.display = "flex";
     playerMessage.textContent =
-      error.message || "Unable to play stream";
-
+      error.message || "Unable to load stream";
   }
+}
+
+// --------------------------
+// DISPLAY CHANNELS
+// --------------------------
+
+function renderChannels() {
+  channelContainer.innerHTML = `
+    <div style="width:100%;color:white;font-weight:bold;">
+      Select a streaming channel:
+    </div>
+    ${currentChannels.map((channel, index) => `
+      <button
+        class="stream-channel"
+        data-channel-index="${index}"
+        style="
+          padding:10px 14px;
+          background:#202020;
+          color:white;
+          border:1px solid #444;
+          border-radius:6px;
+          cursor:pointer;
+        "
+      >
+        ${escapeHTML(channel.name || `Channel ${index + 1}`)}
+        ${channel.alive ? " ●" : ""}
+      </button>
+    `).join("")}
+  `;
+
+  channelContainer.querySelectorAll(".stream-channel")
+    .forEach(button => {
+      button.addEventListener("click", function() {
+        selectChannel(Number(this.dataset.channelIndex));
+      });
+    });
+}
+
+// --------------------------
+// SELECT CHANNEL
+// --------------------------
+
+function selectChannel(index) {
+  const channel = currentChannels[index];
+
+  if (!channel || !channel.stream) return;
+
+  stopPlayer();
+
+  channelContainer.querySelectorAll(".stream-channel")
+    .forEach((button, buttonIndex) => {
+      button.style.borderColor =
+        buttonIndex === index ? "#e50914" : "#444";
+    });
+
+  playerMessage.style.display = "none";
+
+  playStream(channel.stream);
 }
 
 // --------------------------
@@ -236,49 +306,42 @@ async function watchMatch(id, title) {
 // --------------------------
 
 function playStream(url) {
+  if (videoPlayer.canPlayType("application/vnd.apple.mpegurl")) {
+    videoPlayer.src = url;
 
-  if (url.includes(".m3u8")) {
+    videoPlayer.play().catch(error => {
+      console.error("Playback error:", error);
+      showPlayerError("Unable to start playback");
+    });
 
-    if (videoPlayer.canPlayType("application/vnd.apple.mpegurl")) {
-      videoPlayer.src = url;
-      videoPlayer.play().catch(() => {});
-    }
+  } else if (window.Hls && Hls.isSupported()) {
+    hls = new Hls();
 
-    else if (window.Hls && Hls.isSupported()) {
+    hls.loadSource(url);
+    hls.attachMedia(videoPlayer);
 
-      hls = new Hls();
-
-      hls.loadSource(url);
-      hls.attachMedia(videoPlayer);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        videoPlayer.play().catch(() => {});
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      videoPlayer.play().catch(error => {
+        console.error(error);
+        showPlayerError("Unable to start playback");
       });
+    });
 
-      hls.on(Hls.Events.ERROR, function(event, data) {
-
-        if (data.fatal) {
-          playerMessage.style.display = "flex";
-          playerMessage.textContent = "Stream playback error";
-        }
-
-      });
-
-    }
-
-    else {
-      playerMessage.style.display = "flex";
-      playerMessage.textContent =
-        "Your browser does not support this stream.";
-    }
+    hls.on(Hls.Events.ERROR, (event, data) => {
+      if (data.fatal) {
+        showPlayerError("Stream playback failed. Try another channel.");
+        stopPlayer();
+      }
+    });
 
   } else {
-
-    videoPlayer.src = url;
-    videoPlayer.play().catch(() => {});
-
+    showPlayerError("Your browser does not support this stream.");
   }
+}
 
+function showPlayerError(message) {
+  playerMessage.style.display = "flex";
+  playerMessage.textContent = message;
 }
 
 // --------------------------
@@ -295,15 +358,13 @@ playerModal.addEventListener("click", function(event) {
 });
 
 function closePlayer() {
-
   playerModal.classList.remove("active");
-
+  channelContainer.innerHTML = "";
+  currentChannels = [];
   stopPlayer();
-
 }
 
 function stopPlayer() {
-
   videoPlayer.pause();
   videoPlayer.removeAttribute("src");
   videoPlayer.load();
@@ -312,7 +373,6 @@ function stopPlayer() {
     hls.destroy();
     hls = null;
   }
-
 }
 
 // --------------------------
@@ -320,14 +380,12 @@ function stopPlayer() {
 // --------------------------
 
 function escapeHTML(value) {
-
   return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
-
 }
 
 // --------------------------
@@ -336,5 +394,4 @@ function escapeHTML(value) {
 
 loadLiveMatches();
 
-// Refresh matches every 60 seconds
-setInterval(loadLiveMatches, 60000);
+setInterval(loadLiveMatches, 30000);
