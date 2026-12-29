@@ -3,11 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>KICKLIVE - Live Sports</title>
-  <meta name="description" content="Watch live sports on KICKLIVE.">
+
+  <title>KICKLIVE - Live Football Streaming</title>
+
+  <meta name="description" content="Watch live football matches on KICKLIVE.">
+
+  <meta name="theme-color" content="#080808">
 
   <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
 
   <header class="header">
@@ -26,23 +31,27 @@
 
     <section class="hero">
       <div class="hero-content">
+
         <span class="hero-tag">LIVE SPORTS STREAMING</span>
 
-        <h1>Watch Sports<br>
+        <h1>
+          Watch Sports<br>
           <span>Live.</span>
         </h1>
 
         <p>Stream live matches wherever you are.</p>
 
         <a href="#live-matches" class="watch-button">
-          <span>▶</span> WATCH LIVE
+          ▶ WATCH LIVE
         </a>
+
       </div>
     </section>
 
     <section class="matches-section" id="live-matches">
 
       <div class="section-heading">
+
         <div>
           <h2>Live Now</h2>
           <p>Currently broadcasting</p>
@@ -51,43 +60,64 @@
         <span class="live-count" id="live-count">
           0 LIVE
         </span>
+
       </div>
 
       <div id="matches-container" class="matches-grid">
+
         <div class="loading">
           <div class="loader"></div>
           <p>Loading live matches...</p>
         </div>
+
       </div>
 
     </section>
 
   </main>
 
+  <!-- VIDEO PLAYER MODAL -->
+
   <div class="player-modal" id="player-modal">
 
     <div class="player-container">
 
       <div class="player-header">
+
         <div>
           <span class="live-label">● LIVE</span>
           <h3 id="player-title">Live Match</h3>
         </div>
 
-        <button id="close-player" class="close-button">✕</button>
+        <button
+          id="close-player"
+          class="close-button"
+          aria-label="Close player"
+        >
+          ✕
+        </button>
+
       </div>
 
+      <!-- CHANNEL SELECTOR IS CREATED BY APP.JS -->
+
       <div class="video-wrapper">
+
         <video
           id="video-player"
           controls
           autoplay
           playsinline
+          preload="none"
         ></video>
 
-        <div id="player-message" class="player-message">
+        <div
+          id="player-message"
+          class="player-message"
+        >
           Loading stream...
         </div>
+
       </div>
 
     </div>
@@ -95,6 +125,7 @@
   </div>
 
   <footer>
+
     <div class="logo">
       KICK<span>LIVE</span>
     </div>
@@ -104,10 +135,11 @@
     <p class="copyright">
       © 2026 KICKLIVE
     </p>
+
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
-<script src="app.js"></script>
+  <script src="app.js"></script>
 
 </body>
 </html>
