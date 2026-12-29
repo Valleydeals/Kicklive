@@ -7,10 +7,18 @@ exports.handler = async function (event) {
   const home = params.home || "";
   const away = params.away || "";
 
+  const responseHeaders = {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*"
+  };
+
   if (!API_KEY) {
     return {
       statusCode: 500,
+      headers: responseHeaders,
       body: JSON.stringify({
+        success: false,
         error: "BERA_API_KEY is not configured"
       })
     };
@@ -19,7 +27,9 @@ exports.handler = async function (event) {
   if (!matchId) {
     return {
       statusCode: 400,
+      headers: responseHeaders,
       body: JSON.stringify({
+        success: false,
         error: "Match ID is required"
       })
     };
@@ -39,25 +49,50 @@ exports.handler = async function (event) {
         "x-api-key": API_KEY,
         "User-Agent": "KICKLIVE/1.0",
         "Accept": "application/json"
-      }
+      },
+      signal: AbortSignal.timeout(20000)
     });
 
-    const data = await response.json();
+    const rawBody = await response.text();
 
+    let data;
+
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      throw new Error(
+        `Beratech returned invalid JSON. HTTP ${response.status}`
+      );
+    }
+
+    if (!response.ok) {
+      return {
+        statusCode: response.status,
+        headers: responseHeaders,
+        body: JSON.stringify({
+          success: false,
+          error: data.message || data.error || "Beratech API request failed",
+          providerResponse: data
+        })
+      };
+    }
+
+    // Preserve the original Beratech response and stream objects.
     return {
-      statusCode: response.status,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "no-store"
-      },
+      statusCode: 200,
+      headers: responseHeaders,
       body: JSON.stringify(data)
     };
 
   } catch (error) {
+    console.error("KICKLIVE stream function error:", error);
+
     return {
-      statusCode: 500,
+      statusCode: 502,
+      headers: responseHeaders,
       body: JSON.stringify({
-        error: error.message
+        success: false,
+        error: error.message || "Unable to connect to Beratech"
       })
     };
   }
