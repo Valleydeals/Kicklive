@@ -24,7 +24,9 @@ let isPlaying = false;
 
 async function loadLiveMatches() {
   try {
-    const response = await fetch("/.netlify/functions/live");
+    const response = await fetch("/.netlify/functions/live", {
+      cache: "no-store"
+    });
 
     if (!response.ok) {
       throw new Error("Unable to load matches");
@@ -174,9 +176,8 @@ matchesContainer.addEventListener("click", function(event) {
 // --------------------------
 
 async function watchMatch(id, home, away) {
-  closePlaybackResources();
-
   clearTimeout(retryTimer);
+  closePlaybackResources();
 
   selectedMatchId = id;
   selectedMatchHome = home;
@@ -220,17 +221,26 @@ async function fetchAndPlayStreams(id) {
     if (
       !response.ok ||
       !result.success ||
-      !result.available ||
-      !Array.isArray(result.channels)
+      !result.available
     ) {
+      console.log("No available streams yet:", result);
       scheduleRetry(id);
       return;
     }
 
-    currentChannels = result.channels.filter(channel =>
+    // Beratech can return either channels or streams.
+    const returnedStreams = Array.isArray(result.channels)
+      ? result.channels
+      : Array.isArray(result.streams)
+        ? result.streams
+        : [];
+
+    currentChannels = returnedStreams.filter(channel =>
       channel.stream &&
       channel.alive !== false
     );
+
+    console.log("Available streams:", currentChannels.length);
 
     channelIndex = 0;
 
@@ -274,13 +284,12 @@ function tryNextChannel() {
 
   showMessage("Connecting to live stream...");
 
-  // Move to the next channel if this one does not load.
   playbackTimer = setTimeout(() => {
     if (token === playbackToken) {
       console.log("Channel timed out. Trying another channel.");
       tryNextChannel();
     }
-  }, 18000);
+  }, 20000);
 
   playStream(channel.stream, token);
 }
@@ -328,6 +337,15 @@ function playStream(url, token) {
       fragLoadingTimeOut: 15000
     });
 
+    hls.on(Hls.Events.ERROR, (event, data) => {
+      if (token !== playbackToken) return;
+
+      if (data.fatal) {
+        console.error("Fatal HLS error:", data);
+        tryNextChannel();
+      }
+    });
+
     hls.loadSource(url);
     hls.attachMedia(videoPlayer);
 
@@ -341,15 +359,6 @@ function playStream(url, token) {
           tryNextChannel();
         }
       });
-    });
-
-    hls.on(Hls.Events.ERROR, (event, data) => {
-      if (token !== playbackToken) return;
-
-      if (data.fatal) {
-        console.error("Fatal HLS error:", data);
-        tryNextChannel();
-      }
     });
 
     return;
