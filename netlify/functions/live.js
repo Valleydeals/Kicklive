@@ -1,39 +1,38 @@
+
 exports.handler = async function () {
-  const API_KEY = process.env.RUNFLIX_API_KEY;
+  const API_KEY = process.env.BERA_API_KEY;
 
   if (!API_KEY) {
     return {
       statusCode: 500,
       body: JSON.stringify({
-        error: "API key is not configured in Netlify"
+        error: "BERA_API_KEY is not configured"
       })
     };
   }
 
   try {
     const response = await fetch(
-      "http://apimovie.runflix.name.ng/v1/football/live",
+      "https://api.beratech.loc.cc/api/sports/live",
       {
         method: "GET",
         headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          Accept: "application/json"
+          "x-api-key": API_KEY,
+          "User-Agent": "KICKLIVE/1.0",
+          "Accept": "application/json"
         }
       }
     );
 
-    const responseText = await response.text();
+    const data = await response.json();
 
     return {
       statusCode: response.status,
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=30"
+        "Cache-Control": "public, max-age=20"
       },
-      body: JSON.stringify({
-        api_status: response.status,
-        api_response: responseText
-      })
+      body: JSON.stringify(data)
     };
 
   } catch (error) {
