@@ -1,14 +1,13 @@
+
 exports.handler = async function (event) {
-
-  const API_KEY = process.env.RUNFLIX_API_KEY;
-
+  const API_KEY = process.env.BERA_API_KEY;
   const matchId = event.queryStringParameters?.id;
 
   if (!API_KEY) {
     return {
       statusCode: 500,
       body: JSON.stringify({
-        error: "API key is not configured"
+        error: "BERA_API_KEY is not configured"
       })
     };
   }
@@ -23,14 +22,14 @@ exports.handler = async function (event) {
   }
 
   try {
-
     const response = await fetch(
-      `https://apimovie.runflix.name.ng/v1/football/match/${encodeURIComponent(matchId)}/stream`,
+      `https://api.beratech.loc.cc/api/sports/match/${encodeURIComponent(matchId)}/streams`,
       {
         method: "GET",
         headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          Accept: "application/json"
+          "x-api-key": API_KEY,
+          "User-Agent": "KICKLIVE/1.0",
+          "Accept": "application/json"
         }
       }
     );
@@ -40,20 +39,18 @@ exports.handler = async function (event) {
     return {
       statusCode: response.status,
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
       },
       body: JSON.stringify(data)
     };
 
   } catch (error) {
-
     return {
       statusCode: 500,
       body: JSON.stringify({
-        error: "Unable to retrieve stream"
+        error: error.message
       })
     };
-
   }
-
 };
