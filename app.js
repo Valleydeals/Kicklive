@@ -1,4 +1,3 @@
-
 const matchesContainer = document.getElementById("matches-container");
 const liveCount = document.getElementById("live-count");
 
@@ -10,23 +9,14 @@ const playerMessage = document.getElementById("player-message");
 let hls = null;
 let currentChannels = [];
 let selectedMatchId = null;
+let selectedMatchHome = "";
+let selectedMatchAway = "";
 
-// --------------------------
-// CHANNEL SELECTOR
-// --------------------------
-
-const channelContainer = document.createElement("div");
-channelContainer.id = "channel-container";
-
-channelContainer.style.cssText =
-  "display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;padding:12px;";
-
-if (videoPlayer.parentElement) {
-  videoPlayer.parentElement.insertBefore(
-    channelContainer,
-    videoPlayer
-  );
-}
+let channelIndex = 0;
+let playbackToken = 0;
+let playbackTimer = null;
+let retryTimer = null;
+let isPlaying = false;
 
 // --------------------------
 // LOAD LIVE MATCHES
@@ -34,9 +24,7 @@ if (videoPlayer.parentElement) {
 
 async function loadLiveMatches() {
   try {
-    const response = await fetch(
-      "/.netlify/functions/live"
-    );
+    const response = await fetch("/.netlify/functions/live");
 
     if (!response.ok) {
       throw new Error("Unable to load matches");
@@ -62,9 +50,7 @@ async function loadLiveMatches() {
       return;
     }
 
-    matchesContainer.innerHTML = matches
-      .map(createMatchCard)
-      .join("");
+    matchesContainer.innerHTML = matches.map(createMatchCard).join("");
 
   } catch (error) {
     console.error("Live matches error:", error);
@@ -120,27 +106,19 @@ function createMatchCard(match) {
 
   return `
     <div class="match-card">
-
       <div class="match-top">
-        <span class="match-league">
-          ${escapeHTML(league)}
-        </span>
-
+        <span class="match-league">${escapeHTML(league)}</span>
         <span class="live-badge">● LIVE</span>
       </div>
 
       <div class="match-teams">
-
         <div class="team">
           ${
             homeLogo
               ? `<img src="${escapeHTML(homeLogo)}" alt="">`
               : ""
           }
-
-          <div class="team-name">
-            ${escapeHTML(home)}
-          </div>
+          <div class="team-name">${escapeHTML(home)}</div>
         </div>
 
         <div class="match-score">
@@ -155,12 +133,8 @@ function createMatchCard(match) {
               ? `<img src="${escapeHTML(awayLogo)}" alt="">`
               : ""
           }
-
-          <div class="team-name">
-            ${escapeHTML(away)}
-          </div>
+          <div class="team-name">${escapeHTML(away)}</div>
         </div>
-
       </div>
 
       <div class="match-bottom">
@@ -175,7 +149,6 @@ function createMatchCard(match) {
           ▶ WATCH LIVE
         </button>
       </div>
-
     </div>
   `;
 }
@@ -197,194 +170,243 @@ matchesContainer.addEventListener("click", function(event) {
 });
 
 // --------------------------
-// LOAD MATCH STREAMS
+// OPEN MATCH PLAYER
 // --------------------------
 
 async function watchMatch(id, home, away) {
-  selectedMatchId = id;
+  closePlaybackResources();
 
-  const title = `${home} vs ${away}`;
+  clearTimeout(retryTimer);
+
+  selectedMatchId = id;
+  selectedMatchHome = home;
+  selectedMatchAway = away;
+
+  currentChannels = [];
+  channelIndex = 0;
+  isPlaying = false;
 
   playerModal.classList.add("active");
-  playerTitle.textContent = title;
+  playerTitle.textContent = `${home} vs ${away}`;
 
-  playerMessage.style.display = "flex";
-  playerMessage.textContent = "Loading available channels...";
+  showMessage("Searching for a working stream...");
 
-  channelContainer.innerHTML = "";
-  currentChannels = [];
+  await fetchAndPlayStreams(id);
+}
 
-  stopPlayer();
+// --------------------------
+// FETCH STREAMS
+// --------------------------
+
+async function fetchAndPlayStreams(id) {
+  if (selectedMatchId !== id) return;
+
+  showMessage("Searching for a working stream...");
 
   try {
     const streamURL =
       `/.netlify/functions/stream?id=${encodeURIComponent(id)}` +
-      `&home=${encodeURIComponent(home)}` +
-      `&away=${encodeURIComponent(away)}`;
+      `&home=${encodeURIComponent(selectedMatchHome)}` +
+      `&away=${encodeURIComponent(selectedMatchAway)}`;
 
-    const response = await fetch(streamURL);
+    const response = await fetch(streamURL, {
+      cache: "no-store"
+    });
 
     const result = await response.json();
 
     if (selectedMatchId !== id) return;
 
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.message ||
-        result.error ||
-        "Unable to load streams"
-      );
+    if (
+      !response.ok ||
+      !result.success ||
+      !result.available ||
+      !Array.isArray(result.channels)
+    ) {
+      scheduleRetry(id);
+      return;
     }
 
-    if (!result.available || !Array.isArray(result.channels)) {
-      throw new Error("No streams available for this match");
-    }
-
-    currentChannels = result.channels.filter(
-      channel =>
-        channel.stream &&
-        channel.alive !== false
+    currentChannels = result.channels.filter(channel =>
+      channel.stream &&
+      channel.alive !== false
     );
 
+    channelIndex = 0;
+
     if (!currentChannels.length) {
-      throw new Error("No active channels available");
+      scheduleRetry(id);
+      return;
     }
 
-    playerMessage.style.display = "none";
-
-    renderChannels();
-
-    selectChannel(0);
+    tryNextChannel();
 
   } catch (error) {
-    console.error("Stream error:", error);
-
-    playerMessage.style.display = "flex";
-    playerMessage.textContent =
-      error.message || "Unable to load stream";
+    console.error("Stream request error:", error);
+    scheduleRetry(id);
   }
 }
 
 // --------------------------
-// DISPLAY CHANNELS
+// AUTOMATIC CHANNEL SWITCHING
 // --------------------------
 
-function renderChannels() {
-  channelContainer.innerHTML = `
-    <div style="width:100%;color:white;font-weight:bold;">
-      AVAILABLE CHANNELS
-    </div>
+function tryNextChannel() {
+  if (!selectedMatchId) return;
 
-    ${currentChannels.map((channel, index) => `
-      <button
-        class="stream-channel"
-        data-channel-index="${index}"
-        type="button"
-      >
-        ${escapeHTML(channel.name || `Channel ${index + 1}`)}
-        ${channel.alive ? " ● LIVE" : ""}
-      </button>
-    `).join("")}
-  `;
+  clearTimeout(playbackTimer);
 
-  channelContainer
-    .querySelectorAll(".stream-channel")
-    .forEach(button => {
-      button.addEventListener("click", function() {
-        selectChannel(
-          Number(this.dataset.channelIndex)
-        );
-      });
-    });
+  if (channelIndex >= currentChannels.length) {
+    currentChannels = [];
+    channelIndex = 0;
+
+    showMessage("Searching for another working stream...");
+    scheduleRetry(selectedMatchId);
+    return;
+  }
+
+  const channel = currentChannels[channelIndex];
+  channelIndex++;
+
+  const token = ++playbackToken;
+
+  closePlaybackResources();
+
+  showMessage("Connecting to live stream...");
+
+  // Move to the next channel if this one does not load.
+  playbackTimer = setTimeout(() => {
+    if (token === playbackToken) {
+      console.log("Channel timed out. Trying another channel.");
+      tryNextChannel();
+    }
+  }, 18000);
+
+  playStream(channel.stream, token);
 }
 
 // --------------------------
-// SELECT CHANNEL
+// VIDEO PLAYBACK
 // --------------------------
 
-function selectChannel(index) {
-  const channel = currentChannels[index];
+function playStream(url, token) {
+  videoPlayer.onerror = () => {
+    if (token === playbackToken) {
+      console.log("Stream failed. Switching channel.");
+      tryNextChannel();
+    }
+  };
 
-  if (!channel || !channel.stream) return;
+  videoPlayer.onplaying = () => {
+    if (token !== playbackToken) return;
 
-  stopPlayer();
+    clearTimeout(playbackTimer);
+    isPlaying = true;
+    hideMessage();
+  };
 
-  channelContainer
-    .querySelectorAll(".stream-channel")
-    .forEach((button, buttonIndex) => {
-      button.style.borderColor =
-        buttonIndex === index ? "#e50914" : "#444";
-    });
-
-  playerMessage.style.display = "flex";
-  playerMessage.textContent = "Connecting to channel...";
-
-  playStream(channel.stream);
-}
-
-// --------------------------
-// VIDEO PLAYER
-// --------------------------
-
-function playStream(url) {
   if (videoPlayer.canPlayType("application/vnd.apple.mpegurl")) {
     videoPlayer.src = url;
 
-    videoPlayer.play()
-      .then(() => {
-        playerMessage.style.display = "none";
-      })
-      .catch(error => {
-        console.error("Playback error:", error);
-        showPlayerError(
-          "Unable to start playback. Try another channel."
-        );
-      });
+    videoPlayer.play().catch(error => {
+      console.error("Native playback error:", error);
 
-  } else if (window.Hls && Hls.isSupported()) {
+      if (token === playbackToken) {
+        tryNextChannel();
+      }
+    });
+
+    return;
+  }
+
+  if (window.Hls && Hls.isSupported()) {
     hls = new Hls({
       enableWorker: true,
-      lowLatencyMode: true
+      lowLatencyMode: true,
+      manifestLoadingTimeOut: 12000,
+      levelLoadingTimeOut: 12000,
+      fragLoadingTimeOut: 15000
     });
 
     hls.loadSource(url);
     hls.attachMedia(videoPlayer);
 
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      videoPlayer.play()
-        .then(() => {
-          playerMessage.style.display = "none";
-        })
-        .catch(error => {
-          console.error(error);
-          showPlayerError(
-            "Playback could not start. Try another channel."
-          );
-        });
+      if (token !== playbackToken) return;
+
+      videoPlayer.play().catch(error => {
+        console.error("HLS playback error:", error);
+
+        if (token === playbackToken) {
+          tryNextChannel();
+        }
+      });
     });
 
     hls.on(Hls.Events.ERROR, (event, data) => {
+      if (token !== playbackToken) return;
+
       if (data.fatal) {
-        console.error("HLS error:", data);
-
-        showPlayerError(
-          "Stream playback failed. Try another channel."
-        );
-
-        stopPlayer();
+        console.error("Fatal HLS error:", data);
+        tryNextChannel();
       }
     });
 
-  } else {
-    showPlayerError(
-      "Your browser does not support this stream."
-    );
+    return;
   }
+
+  showMessage("This browser does not support this stream format.");
 }
 
-function showPlayerError(message) {
-  playerMessage.style.display = "flex";
+// --------------------------
+// RETRY WHEN NO STREAM EXISTS
+// --------------------------
+
+function scheduleRetry(id) {
+  if (selectedMatchId !== id) return;
+
+  clearTimeout(retryTimer);
+
+  showMessage("Searching for a working stream...");
+
+  retryTimer = setTimeout(() => {
+    if (selectedMatchId === id) {
+      fetchAndPlayStreams(id);
+    }
+  }, 20000);
+}
+
+// --------------------------
+// PLAYER MESSAGES
+// --------------------------
+
+function showMessage(message) {
   playerMessage.textContent = message;
+  playerMessage.style.display = "flex";
+}
+
+function hideMessage() {
+  playerMessage.style.display = "none";
+}
+
+// --------------------------
+// CLEAN UP PLAYER
+// --------------------------
+
+function closePlaybackResources() {
+  clearTimeout(playbackTimer);
+
+  videoPlayer.onplaying = null;
+  videoPlayer.onerror = null;
+
+  videoPlayer.pause();
+  videoPlayer.removeAttribute("src");
+  videoPlayer.load();
+
+  if (hls) {
+    hls.destroy();
+    hls = null;
+  }
 }
 
 // --------------------------
@@ -402,24 +424,13 @@ playerModal.addEventListener("click", function(event) {
 
 function closePlayer() {
   selectedMatchId = null;
+  currentChannels = [];
+  isPlaying = false;
+
+  clearTimeout(retryTimer);
+  closePlaybackResources();
 
   playerModal.classList.remove("active");
-
-  channelContainer.innerHTML = "";
-  currentChannels = [];
-
-  stopPlayer();
-}
-
-function stopPlayer() {
-  videoPlayer.pause();
-  videoPlayer.removeAttribute("src");
-  videoPlayer.load();
-
-  if (hls) {
-    hls.destroy();
-    hls = null;
-  }
 }
 
 // --------------------------
