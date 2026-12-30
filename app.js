@@ -1,3 +1,4 @@
+
 const matchesContainer = document.getElementById("matches-container");
 const liveCount = document.getElementById("live-count");
 
@@ -17,6 +18,13 @@ let playbackToken = 0;
 let playbackTimer = null;
 let retryTimer = null;
 let isPlaying = false;
+let retryDelay = 20000;
+
+// Enable native mobile video controls.
+videoPlayer.controls = true;
+videoPlayer.playsInline = true;
+videoPlayer.setAttribute("playsinline", "");
+videoPlayer.setAttribute("webkit-playsinline", "");
 
 // --------------------------
 // LOAD LIVE MATCHES
@@ -177,7 +185,7 @@ matchesContainer.addEventListener("click", function(event) {
 
 async function watchMatch(id, home, away) {
   clearTimeout(retryTimer);
-  closePlaybackResources();
+  stopPlayback();
 
   selectedMatchId = id;
   selectedMatchHome = home;
@@ -218,26 +226,21 @@ async function fetchAndPlayStreams(id) {
 
     if (selectedMatchId !== id) return;
 
-    if (
-      !response.ok ||
-      !result.success ||
-      !result.available
-    ) {
-      console.log("No available streams yet:", result);
+    if (!response.ok || !result.success || !result.available) {
+      console.log("No available streams:", result);
       scheduleRetry(id);
       return;
     }
 
-    // Beratech can return either channels or streams.
-    const returnedStreams = Array.isArray(result.channels)
-      ? result.channels
-      : Array.isArray(result.streams)
-        ? result.streams
+    const returnedStreams = Array.isArray(result.streams)
+      ? result.streams
+      : Array.isArray(result.channels)
+        ? result.channels
         : [];
 
-    currentChannels = returnedStreams.filter(channel =>
-      channel.stream &&
-      channel.alive !== false
+    currentChannels = returnedStreams.filter(item =>
+      (item.url || item.stream) &&
+      item.alive !== false
     );
 
     console.log("Available streams:", currentChannels.length);
@@ -280,18 +283,20 @@ function tryNextChannel() {
 
   const token = ++playbackToken;
 
-  closePlaybackResources();
+  stopPlayback();
 
   showMessage("Connecting to live stream...");
 
   playbackTimer = setTimeout(() => {
     if (token === playbackToken) {
-      console.log("Channel timed out. Trying another channel.");
+      console.log("Stream timed out. Switching channel.");
       tryNextChannel();
     }
-  }, 20000);
+  }, 25000);
 
-  playStream(channel.stream, token);
+  const streamURL = channel.url || channel.stream;
+
+  playStream(streamURL, token);
 }
 
 // --------------------------
@@ -301,7 +306,7 @@ function tryNextChannel() {
 function playStream(url, token) {
   videoPlayer.onerror = () => {
     if (token === playbackToken) {
-      console.log("Stream failed. Switching channel.");
+      console.log("Playback failed. Switching channel.");
       tryNextChannel();
     }
   };
@@ -312,6 +317,24 @@ function playStream(url, token) {
     clearTimeout(playbackTimer);
     isPlaying = true;
     hideMessage();
+  };
+
+  videoPlayer.onwaiting = () => {
+    if (token === playbackToken && isPlaying) {
+      showMessage("Buffering live stream...");
+    }
+  };
+
+  videoPlayer.onstalled = () => {
+    if (token === playbackToken && isPlaying) {
+      showMessage("Reconnecting to live stream...");
+    }
+  };
+
+  videoPlayer.onended = () => {
+    if (token === playbackToken) {
+      tryNextChannel();
+    }
   };
 
   if (videoPlayer.canPlayType("application/vnd.apple.mpegurl")) {
@@ -364,7 +387,7 @@ function playStream(url, token) {
     return;
   }
 
-  showMessage("This browser does not support this stream format.");
+  showMessage("Your browser does not support this stream format.");
 }
 
 // --------------------------
@@ -382,7 +405,7 @@ function scheduleRetry(id) {
     if (selectedMatchId === id) {
       fetchAndPlayStreams(id);
     }
-  }, 20000);
+  }, retryDelay);
 }
 
 // --------------------------
@@ -399,14 +422,19 @@ function hideMessage() {
 }
 
 // --------------------------
-// CLEAN UP PLAYER
+// STOP PLAYBACK
 // --------------------------
 
-function closePlaybackResources() {
+function stopPlayback() {
   clearTimeout(playbackTimer);
+
+  playbackToken++;
 
   videoPlayer.onplaying = null;
   videoPlayer.onerror = null;
+  videoPlayer.onwaiting = null;
+  videoPlayer.onstalled = null;
+  videoPlayer.onended = null;
 
   videoPlayer.pause();
   videoPlayer.removeAttribute("src");
@@ -437,7 +465,7 @@ function closePlayer() {
   isPlaying = false;
 
   clearTimeout(retryTimer);
-  closePlaybackResources();
+  stopPlayback();
 
   playerModal.classList.remove("active");
 }
